@@ -1,18 +1,12 @@
-export class ApiError extends Error {
-  status: number;
-  code: string;
-  payload: Record<string, unknown>;
+import { ApiError } from './api-error';
+import { handleBrowserRequest } from './browser-storage';
 
-  constructor(status: number, payload: Record<string, unknown>) {
-    super(typeof payload.error === 'string' ? payload.error : `API 请求失败 (${status})`);
-    this.name = 'ApiError';
-    this.status = status;
-    this.code = typeof payload.code === 'string' ? payload.code : 'API_ERROR';
-    this.payload = payload;
-  }
-}
+export { ApiError } from './api-error';
 
 async function request(path: string, init?: RequestInit) {
+  const isLocalHost = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+  if (!isLocalHost) return handleBrowserRequest(path, init);
+
   const response = await fetch(`/api${path}`, {
     ...init,
     headers: {

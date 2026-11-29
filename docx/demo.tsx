@@ -485,6 +485,7 @@ export default function App() {
 }
 
 function ScheduleApp({ initialData, onReload }) {
+  const isBrowserDemo = initialData.storageMode === 'browser';
   // 核心状态
   const [users, setUsers] = useState(initialData.users);
   const [projects, setProjects] = useState(initialData.projects);
@@ -938,11 +939,13 @@ function ScheduleApp({ initialData, onReload }) {
                     HK Resource Planner
                   </h1>
                   <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    🇭🇰 香港假期演示数据
+                    {isBrowserDemo ? '浏览器本地演示' : '🇭🇰 香港假期演示数据'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 hidden sm:block">
-                  本地数据库版 · 多项目周度工时预算与防超载排期 (标准 8h/天)
+                  {isBrowserDemo
+                    ? 'Vercel 静态演示版 · 数据仅保存在当前浏览器 (标准 8h/天)'
+                    : '本地数据库版 · 多项目周度工时预算与防超载排期 (标准 8h/天)'}
                 </p>
               </div>
             </div>

@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { seedAllocations, seedHolidays, seedProjects, seedUsers } from './seed-data.js';
+import { seedAllocations, seedHolidays, seedProjects, seedUsers } from '../shared/seed-data.js';
 
 const schema = `
   CREATE TABLE IF NOT EXISTS users (
