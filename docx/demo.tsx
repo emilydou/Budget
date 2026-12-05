@@ -16,9 +16,10 @@ import {
   Clock,
   ShieldAlert,
   UserPlus,
-  RefreshCw,
   Filter,
-  Trash2
+  Trash2,
+  Download,
+  LogOut
 } from 'lucide-react';
 import {
   ApiError,
@@ -29,8 +30,11 @@ import {
   deleteHoliday,
   getBootstrap,
   importLegacyState,
+  login,
+  logout,
   updateAllocation,
   updateHoliday,
+  updateUserCredentials,
 } from '../src/api';
 
 // ==========================================
@@ -266,6 +270,7 @@ function EditableHourCell({
   isOverloadedWeek,
   onSave,
   highlightPulse,
+  canEdit = true,
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(String(value ?? 0));
@@ -333,12 +338,12 @@ function EditableHourCell({
 
   return (
     <div
-      onClick={() => !isEditing && !isSaving && setIsEditing(true)}
-      title={`点击编辑工时（本周此单元格最大可填: ${maxAllowedForThisCell}h）`}
-      className={`relative h-11 flex items-center justify-center border-r border-slate-200/80 cursor-pointer transition-all select-none group
+      onClick={() => canEdit && !isEditing && !isSaving && setIsEditing(true)}
+      title={canEdit ? `点击编辑工时（本周此单元格最大可填: ${maxAllowedForThisCell}h）` : '只读：仅可编辑本人排期'}
+      className={`relative h-11 flex items-center justify-center border-r border-slate-200/80 ${canEdit ? 'cursor-pointer' : 'cursor-default'} transition-all select-none group
         ${shake ? 'animate-bounce bg-rose-100 ring-2 ring-rose-500 z-10' : ''}
         ${highlightPulse ? 'bg-indigo-100/90 ring-2 ring-indigo-400 transition-colors duration-700' : ''}
-        ${isEditing ? 'bg-white ring-2 ring-indigo-600 z-20 shadow-sm' : 'hover:bg-indigo-50/60'}
+        ${isEditing ? 'bg-white ring-2 ring-indigo-600 z-20 shadow-sm' : canEdit ? 'hover:bg-indigo-50/60' : ''}
       `}
     >
       {isEditing ? (
@@ -377,12 +382,65 @@ function EditableHourCell({
   );
 }
 
+function LoginScreen({ onLogin }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setIsSubmitting(true);
+    setError('');
+    const message = await onLogin(email, password);
+    setIsSubmitting(false);
+    if (message) setError(message);
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+      <form onSubmit={submit} className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-7 shadow-lg">
+        <Calendar className="mx-auto mb-3 h-9 w-9 text-indigo-600" />
+        <h1 className="text-center text-lg font-bold text-slate-900">HK Resource Planner</h1>
+        <p className="mt-1 text-center text-sm text-slate-500">请登录以查看和编辑个人排期</p>
+        <label className="mt-6 block text-xs font-semibold text-slate-700">邮箱</label>
+        <input
+          required
+          type="email"
+          autoComplete="username"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        />
+        <label className="mt-4 block text-xs font-semibold text-slate-700">密码</label>
+        <input
+          required
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        />
+        {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="mt-5 w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+        >
+          {isSubmitting ? '登录中…' : '登录'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
 // ==========================================
 // 3. 主应用组件
 // ==========================================
 export default function App() {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState('');
+  const [authRequired, setAuthRequired] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
   const reloadData = async () => {
@@ -390,8 +448,15 @@ export default function App() {
       const currentData = await getBootstrap();
       setData(currentData);
       setLoadError('');
+      setAuthRequired(false);
       return true;
     } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setData(null);
+        setAuthRequired(true);
+        setLoadError('');
+        return false;
+      }
       const message = error instanceof Error ? error.message : String(error);
       setLoadError(message);
       return false;
@@ -418,7 +483,12 @@ export default function App() {
         }
       } catch (error) {
         if (active) {
-          setLoadError(error instanceof Error ? error.message : String(error));
+          if (error instanceof ApiError && error.status === 401) {
+            setAuthRequired(true);
+            setLoadError('');
+          } else {
+            setLoadError(error instanceof Error ? error.message : String(error));
+          }
         }
       }
     };
@@ -442,6 +512,12 @@ export default function App() {
         setData(currentData);
         setLoadError('');
       } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          setData(null);
+          setAuthRequired(true);
+          setLoadError('');
+          return;
+        }
         const message = error instanceof Error ? error.message : String(error);
         console.error('刷新本地排期失败。', error);
         setLoadError(message);
@@ -449,6 +525,29 @@ export default function App() {
     }, 15000);
     return () => window.clearInterval(timer);
   }, [data]);
+
+  const handleLogin = async (email, password) => {
+    try {
+      await login({ email, password });
+      setRetryCount((count) => count + 1);
+      setAuthRequired(false);
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    return '';
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch (error) {
+      console.error('退出登录失败。', error);
+    }
+    setData(null);
+    setAuthRequired(true);
+  };
+
+  if (authRequired) return <LoginScreen onLogin={handleLogin} />;
 
   if (!data) {
     return (
@@ -479,13 +578,15 @@ export default function App() {
           数据库刷新失败：{loadError}
         </div>
       )}
-      <ScheduleApp initialData={data} onReload={reloadData} />
+      <ScheduleApp initialData={data} onReload={reloadData} onLogout={handleLogout} />
     </>
   );
 }
 
-function ScheduleApp({ initialData, onReload }) {
+function ScheduleApp({ initialData, onReload, onLogout }) {
   const isBrowserDemo = initialData.storageMode === 'browser';
+  const currentUser = initialData.currentUser ?? null;
+  const isAdmin = currentUser?.accessRole === 'admin';
   // 核心状态
   const [users, setUsers] = useState(initialData.users);
   const [projects, setProjects] = useState(initialData.projects);
@@ -501,7 +602,9 @@ function ScheduleApp({ initialData, onReload }) {
   }, [initialData]);
 
   // 默认选中 Alex Chan，方便一打开就看到“筛选某个员工时展示其所有项目及每周预算”的效果
-  const [selectedUserId, setSelectedUserId] = useState('u1');
+  const [selectedUserId, setSelectedUserId] = useState(
+    currentUser ? (isAdmin ? null : currentUser.id) : 'u1'
+  );
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
 
@@ -514,6 +617,7 @@ function ScheduleApp({ initialData, onReload }) {
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserJobTitle, setNewUserJobTitle] = useState('');
   const [newUserAccessRole, setNewUserAccessRole] = useState('member');
 
@@ -522,6 +626,12 @@ function ScheduleApp({ initialData, onReload }) {
   const [assignUserId, setAssignUserId] = useState('u1');
 
   const [isHolidayDrawerOpen, setIsHolidayDrawerOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [exportType, setExportType] = useState('project');
+  const [exportProjectId, setExportProjectId] = useState(initialData.projects[0]?.id ?? '');
+  const [exportUserId, setExportUserId] = useState(currentUser?.id ?? initialData.users[0]?.id ?? '');
+  const [isAccountManagerOpen, setIsAccountManagerOpen] = useState(false);
+  const [accountDrafts, setAccountDrafts] = useState({});
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayName, setNewHolidayName] = useState('');
   const [newHolidayHours, setNewHolidayHours] = useState('0');
@@ -570,17 +680,21 @@ function ScheduleApp({ initialData, onReload }) {
       const weekNum = getISOWeekNumber(monday);
 
       let maxHours = 0;
+      let standardMaxHours = 0;
       const weekHolidays = [];
 
       // 检查周一至周五 (0..4)
       for (let d = 0; d < 5; d++) {
         const dayStr = addDays(monday, d);
         const h = enabledHolidaysMap[dayStr];
+        const month = Number(dayStr.slice(5, 7));
+        const standardDayHours = month >= 11 || month <= 4 ? 12 : 8;
+        standardMaxHours += standardDayHours;
         if (h) {
           maxHours += h.standard_hours;
           weekHolidays.push(h);
         } else {
-          maxHours += 8;
+          maxHours += standardDayHours;
         }
       }
 
@@ -597,6 +711,7 @@ function ScheduleApp({ initialData, onReload }) {
         label: `W${weekNum}`,
         rangeLabel: `${formatShortDate(monday)} - ${formatShortDate(sunday)}`,
         maxHours,
+        standardMaxHours,
         holidays: weekHolidays,
       });
     }
@@ -668,7 +783,7 @@ function ScheduleApp({ initialData, onReload }) {
     e.preventDefault();
     if (!newProjectName.trim()) return;
 
-    const targetUser = selectedUserId || newProjectTargetUserId;
+    const targetUser = currentUser?.id ?? selectedUserId ?? newProjectTargetUserId;
     try {
       await createProject({
         name: newProjectName.trim(),
@@ -718,7 +833,8 @@ function ScheduleApp({ initialData, onReload }) {
     try {
       await createUser({
         name: newUserName.trim(),
-        email: newUserEmail.trim() || undefined,
+        email: newUserEmail.trim(),
+        password: newUserPassword,
         job_title: newUserJobTitle.trim(),
         role: newUserAccessRole,
       });
@@ -726,6 +842,7 @@ function ScheduleApp({ initialData, onReload }) {
       pushToast('success', '员工已添加', `${newUserName.trim()} 已加入员工列表，可继续关联到项目。`);
       setNewUserName('');
       setNewUserEmail('');
+      setNewUserPassword('');
       setNewUserJobTitle('');
       setNewUserAccessRole('member');
       setIsAddUserOpen(false);
@@ -733,6 +850,64 @@ function ScheduleApp({ initialData, onReload }) {
       console.error('新增员工失败。', error);
       pushToast('error', '新增员工失败', error instanceof Error ? error.message : String(error));
     }
+  };
+
+  const handleSaveCredentials = async (user) => {
+    const draft = accountDrafts[user.id] ?? {};
+    try {
+      await updateUserCredentials(user.id, { email: draft.email ?? user.email ?? '', password: draft.password ?? '' });
+      await onReload();
+      setAccountDrafts((existing) => ({
+        ...existing,
+        [user.id]: { ...existing[user.id], password: '' },
+      }));
+      pushToast('success', '账号已更新', `${user.name} 的登录信息已保存。`);
+    } catch (error) {
+      pushToast('error', '账号更新失败', error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const exportCsv = () => {
+    const selectedProject = projects.find((project) => project.id === exportProjectId);
+    const selectedPerson = users.find((user) => user.id === exportUserId);
+    const rows = exportType === 'project'
+      ? allocations
+        .filter((allocation) => allocation.projectId === exportProjectId)
+        .map((allocation) => {
+          const user = users.find((item) => item.id === allocation.userId);
+          const project = projects.find((item) => item.id === allocation.projectId);
+          return [project?.code, project?.name, user?.name, ...weeks.map((week) => allocation.hours[week.weekStart] ?? 0),
+            weeks.reduce((sum, week) => sum + (allocation.hours[week.weekStart] ?? 0), 0)];
+        })
+      : allocations
+        .filter((allocation) => allocation.userId === exportUserId)
+        .map((allocation) => {
+          const project = projects.find((item) => item.id === allocation.projectId);
+          const user = users.find((item) => item.id === allocation.userId);
+          return [user?.name, project?.code, project?.name, ...weeks.map((week) => allocation.hours[week.weekStart] ?? 0),
+            weeks.reduce((sum, week) => sum + (allocation.hours[week.weekStart] ?? 0), 0)];
+        });
+    const headers = exportType === 'project'
+      ? ['项目编号', '项目名称', '人员', ...weeks.map((week) => week.weekStart), '合计工时']
+      : ['人员', '项目编号', '项目名称', ...weeks.map((week) => week.weekStart), '合计工时'];
+    const escapeCsv = (value) => {
+      const text = String(value ?? '');
+      const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+      return `"${safeText.replace(/"/g, '""')}"`;
+    };
+    const csv = `\uFEFF${[headers, ...rows].map((row) => row.map(escapeCsv).join(',')).join('\r\n')}`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = exportType === 'project'
+      ? `${selectedProject?.code ?? 'project'}-人员工时.csv`
+      : `${selectedPerson?.name ?? 'employee'}-工时分配.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setIsExportOpen(false);
   };
 
   const handleHolidayToggle = async (holiday) => {
@@ -778,60 +953,6 @@ function ScheduleApp({ initialData, onReload }) {
       console.error('删除特殊假期失败。', error);
       pushToast('error', '删除假期失败', error instanceof Error ? error.message : String(error));
     }
-  };
-
-  // ==========================================
-  // 模拟多人协作：另一位经理并发更新工时
-  // ==========================================
-  const handleSimulateRemoteManagerUpdate = async () => {
-    const targetUid = selectedUserId || 'u1';
-    const targetUser = users.find((u) => u.id === targetUid);
-    const userAllocs = allocations.filter((a) => a.userId === targetUid);
-
-    if (userAllocs.length === 0) return;
-
-    // 寻找一个还有剩余工时余量的周和项目，模拟另一位经理增加 4h
-    for (let w of weeks) {
-      const currentTotal = getUserWeekTotal(targetUid, w.weekStart);
-      const remain = w.maxHours - currentTotal;
-      if (remain >= 4) {
-        // 挑该员工参与的最后一个项目增加 4h
-        const targetAlloc = userAllocs[userAllocs.length - 1];
-        const proj = projects.find((p) => p.id === targetAlloc.projectId);
-        const oldVal = targetAlloc.hours[w.weekStart] || 0;
-        const newVal = oldVal + 4;
-
-        try {
-          await updateAllocation({
-            user_id: targetUid,
-            project_id: targetAlloc.projectId,
-            week_start_date: w.weekStart,
-            planned_hours: newVal,
-          });
-          await onReload();
-        } catch (error) {
-          await onReload();
-          pushToast('warning', '模拟更新未成功', error instanceof Error ? error.message : String(error));
-          return;
-        }
-
-        setPulsingCell(`${targetAlloc.id}_${w.weekStart}`);
-        setTimeout(() => setPulsingCell(null), 1800);
-
-        pushToast(
-          'info',
-          '多人协同实时同步 (Manager B)',
-          `经理 Michael Tang 刚刚为 ${targetUser.name} 在「${proj?.name}」的 ${w.label} 增加了 4h（${oldVal}h → ${newVal}h），本周剩余可用工时已自动扣减。`
-        );
-        return;
-      }
-    }
-
-    pushToast(
-      'warning',
-      '所有周均已接近满载',
-      `${targetUser.name} 未来 12 周的剩余工时已不足 4h，其他经理无法继续追加整半天排期。`
-    );
   };
 
   // ==========================================
@@ -944,8 +1065,8 @@ function ScheduleApp({ initialData, onReload }) {
                 </div>
                 <p className="text-xs text-slate-500 hidden sm:block">
                   {isBrowserDemo
-                    ? 'Vercel 静态演示版 · 数据仅保存在当前浏览器 (标准 8h/天)'
-                    : '本地数据库版 · 多项目周度工时预算与防超载排期 (标准 8h/天)'}
+                    ? 'Vercel 静态演示版 · 数据仅保存在当前浏览器'
+                    : '多项目周度工时预算与防超载排期 · 11月至4月标准 12h/工作日，其余月份 8h/工作日'}
                 </p>
               </div>
             </div>
@@ -1098,48 +1219,62 @@ function ScheduleApp({ initialData, onReload }) {
             </div>
 
             {/* 香港公众假期配置抽屉按钮 */}
-            <button
-              onClick={() => setIsHolidayDrawerOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50/80 hover:bg-amber-100/80 text-amber-800 text-xs font-medium transition-colors"
-            >
-              <span>🇭🇰</span>
-              <span>香港假期日历 ({holidays.filter((h) => h.enabled).length}天)</span>
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setIsHolidayDrawerOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50/80 hover:bg-amber-100/80 text-amber-800 text-xs font-medium"
+              >
+                <span>🇭🇰</span>
+                <span>香港假期日历 ({holidays.filter((h) => h.enabled).length}天)</span>
+              </button>
+            )}
 
-            {/* 模拟多人协作按钮 */}
             <button
-              onClick={handleSimulateRemoteManagerUpdate}
-              title="模拟另一位经理同时给该员工分配工时，测试多人协同实时刷新"
+              onClick={() => setIsExportOpen(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors shadow-2xs"
             >
-              <RefreshCw className="w-3.5 h-3.5 text-indigo-600" />
-              <span className="hidden sm:inline">模拟其他经理分配</span>
+              <Download className="w-3.5 h-3.5 text-indigo-600" />
+              <span>导出</span>
             </button>
 
-            <button
-              onClick={() => setIsAddUserOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors shadow-2xs"
-            >
-              <Users className="w-3.5 h-3.5 text-indigo-600" />
-              <span className="hidden md:inline">添加员工</span>
-            </button>
+            {isAdmin && (
+              <>
+                <button
+                  onClick={() => {
+                    setAccountDrafts(Object.fromEntries(users.map((user) => [
+                      user.id,
+                      { email: user.email ?? '', password: '' },
+                    ])));
+                    setIsAccountManagerOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium shadow-2xs"
+                >
+                  <Users className="w-3.5 h-3.5 text-indigo-600" />
+                  <span className="hidden md:inline">账号管理</span>
+                </button>
+                <button
+                  onClick={() => setIsAddUserOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium shadow-2xs"
+                >
+                  <Users className="w-3.5 h-3.5 text-indigo-600" />
+                  <span className="hidden md:inline">添加员工</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setAssignUserId(currentUser.id);
+                    setIsAssignMemberOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium shadow-2xs"
+                >
+                  <UserPlus className="w-3.5 h-3.5 text-slate-600" />
+                  <span className="hidden md:inline">关联已有项目</span>
+                </button>
+              </>
+            )}
 
-            {/* 分配成员到已有项目 */}
             <button
               onClick={() => {
-                if (selectedUserId) setAssignUserId(selectedUserId);
-                setIsAssignMemberOpen(true);
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors shadow-2xs"
-            >
-              <UserPlus className="w-3.5 h-3.5 text-slate-600" />
-              <span className="hidden md:inline">关联已有项目</span>
-            </button>
-
-            {/* 新增项目按钮 */}
-            <button
-              onClick={() => {
-                if (selectedUserId) setNewProjectTargetUserId(selectedUserId);
+                setNewProjectTargetUserId(currentUser?.id ?? selectedUserId ?? users[0]?.id);
                 setIsAddProjectOpen(true);
               }}
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors shadow-sm"
@@ -1147,6 +1282,16 @@ function ScheduleApp({ initialData, onReload }) {
               <Plus className="w-4 h-4" />
               <span>添加项目</span>
             </button>
+            {currentUser && (
+              <button
+                onClick={onLogout}
+                title="退出登录"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{currentUser.name}</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -1260,7 +1405,7 @@ function ScheduleApp({ initialData, onReload }) {
                 {/* 12 周智能表头 */}
                 {weeks.map((w) => {
                   const hasHoliday = w.holidays.length > 0;
-                  const isReducedCapacity = w.maxHours < 40;
+                  const isReducedCapacity = w.maxHours < w.standardMaxHours;
                   return (
                     <div
                       key={w.weekStart}
@@ -1420,6 +1565,7 @@ function ScheduleApp({ initialData, onReload }) {
                               isOverloadedWeek={isOverloadedWeek}
                               highlightPulse={pulsingCell === `${alloc.id}_${w.weekStart}`}
                               onSave={(newVal) => handleUpdateCellHours(alloc.id, w.weekStart, newVal)}
+                              canEdit={!currentUser || currentUser.id === selectedUser.id}
                             />
                           );
                         })}
@@ -1430,7 +1576,7 @@ function ScheduleApp({ initialData, onReload }) {
                   {/* 底部快捷添加项目行按钮 */}
                   <div className="grid grid-cols-[290px_1fr] bg-slate-50/60 border-b border-slate-200">
                     <div className="sticky left-0 z-10 bg-slate-50 px-4 py-2.5 border-r border-slate-200">
-                      <button
+                      {(!currentUser || currentUser.id === selectedUser.id) && <button
                         onClick={() => {
                           setNewProjectTargetUserId(selectedUser.id);
                           setIsAddProjectOpen(true);
@@ -1439,7 +1585,7 @@ function ScheduleApp({ initialData, onReload }) {
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>为 {selectedUser.name} 新增项目排期行</span>
-                      </button>
+                      </button>}
                     </div>
                     <div className="px-4 py-2.5 text-xs text-slate-400 flex items-center">
                       支持不断追加新项目行，系统自动汇总并限制每周总工时不超过当周标准上限
@@ -1541,6 +1687,7 @@ function ScheduleApp({ initialData, onReload }) {
                                   onSave={(newVal) =>
                                     handleUpdateCellHours(alloc.id, w.weekStart, newVal)
                                   }
+                                  canEdit={!currentUser || currentUser.id === user.id}
                                 />
                               );
                             })}
@@ -1585,6 +1732,95 @@ function ScheduleApp({ initialData, onReload }) {
       {/* ==========================================
           弹窗 1：新增项目 (+ 添加项目)
       ========================================== */}
+      {isExportOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+              <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <Download className="h-4 w-4 text-indigo-600" /> 导出工时安排
+              </h3>
+              <button onClick={() => setIsExportOpen(false)} aria-label="关闭导出窗口">
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="space-y-4 p-5">
+              <label className="block text-xs font-semibold text-slate-700">导出内容</label>
+              <select
+                value={exportType}
+                onChange={(event) => setExportType(event.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="project">项目人员安排（按项目导出成员及周工时）</option>
+                <option value="person">个人工时分配（按员工导出项目及周工时）</option>
+              </select>
+              {exportType === 'project' ? (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">选择项目</label>
+                  <select
+                    value={exportProjectId}
+                    onChange={(event) => setExportProjectId(event.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {projects.map((project) => <option key={project.id} value={project.id}>{project.code} · {project.name}</option>)}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">选择员工</label>
+                  <select
+                    value={exportUserId}
+                    onChange={(event) => setExportUserId(event.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+                  </select>
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500">CSV 文件包含当前显示的 12 周工时，可用 Excel 打开。</p>
+              <div className="flex justify-end gap-2">
+                <button onClick={() => setIsExportOpen(false)} className="rounded-lg px-4 py-2 text-xs text-slate-600 hover:bg-slate-100">取消</button>
+                <button
+                  onClick={exportCsv}
+                  disabled={exportType === 'project' ? !exportProjectId : !exportUserId}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  下载 CSV
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isAccountManagerOpen && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="max-h-[85vh] w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">员工登录账号</h3>
+                <p className="mt-1 text-xs text-slate-500">为已有员工设置邮箱与初始/重置密码（至少 12 个字符）</p>
+              </div>
+              <button onClick={() => setIsAccountManagerOpen(false)} aria-label="关闭账号管理">
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="max-h-[65vh] space-y-3 overflow-y-auto p-5">
+              {users.filter((user) => user.id !== currentUser.id).map((user) => {
+                const draft = accountDrafts[user.id] ?? { email: user.email ?? '', password: '' };
+                return (
+                  <div key={user.id} className="grid gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-[1fr_1.2fr_1.2fr_auto] sm:items-end">
+                    <div className="text-xs font-semibold text-slate-800">{user.name}<div className="mt-1 font-normal text-slate-500">{user.role}</div></div>
+                    <label className="text-[11px] text-slate-600">邮箱<input type="email" value={draft.email} onChange={(event) => setAccountDrafts((existing) => ({ ...existing, [user.id]: { ...draft, email: event.target.value } }))} className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs" /></label>
+                    <label className="text-[11px] text-slate-600">新密码<input type="password" minLength={12} maxLength={128} value={draft.password} onChange={(event) => setAccountDrafts((existing) => ({ ...existing, [user.id]: { ...draft, password: event.target.value } }))} className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs" placeholder="至少 12 位" /></label>
+                    <button onClick={() => void handleSaveCredentials(user)} disabled={!draft.email || draft.password.length < 12} className="rounded-md bg-indigo-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">保存</button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {isAddProjectOpen && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
@@ -1634,8 +1870,8 @@ function ScheduleApp({ initialData, onReload }) {
                   初始分配负责人
                 </label>
                 <select
-                  value={selectedUserId || newProjectTargetUserId}
-                  disabled={Boolean(selectedUserId)}
+                  value={currentUser?.id ?? selectedUserId ?? newProjectTargetUserId}
+                  disabled={Boolean(currentUser || selectedUserId)}
                   onChange={(e) => setNewProjectTargetUserId(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-slate-50 disabled:opacity-80"
                 >
@@ -1645,9 +1881,9 @@ function ScheduleApp({ initialData, onReload }) {
                     </option>
                   ))}
                 </select>
-                {selectedUserId && (
+                {(selectedUserId || currentUser) && (
                   <p className="text-[11px] text-indigo-600 mt-1">
-                    当前正在查看 {selectedUser?.name} 的个人视角，新项目将直接挂载到其列表下方。
+                    {currentUser ? `项目将关联到当前登录用户 ${currentUser.name}，不能为他人修改或创建工时。` : `当前正在查看 ${selectedUser?.name} 的个人视角，新项目将直接挂载到其列表下方。`}
                   </p>
                 )}
               </div>
@@ -1710,13 +1946,28 @@ function ScheduleApp({ initialData, onReload }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">邮箱 (可选)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">登录邮箱</label>
                 <input
                   type="email"
+                  required
                   value={newUserEmail}
                   onChange={(event) => setNewUserEmail(event.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   placeholder="name@example.com"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">初始密码（至少 12 个字符）</label>
+                <input
+                  type="password"
+                  required
+                  minLength={12}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  value={newUserPassword}
+                  onChange={(event) => setNewUserPassword(event.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  placeholder="至少 12 个字符"
                 />
               </div>
               <div>
@@ -1730,7 +1981,7 @@ function ScheduleApp({ initialData, onReload }) {
                   <option value="manager">项目经理</option>
                   <option value="admin">管理员</option>
                 </select>
-                <p className="mt-1 text-[11px] text-slate-500">本地单机版尚未启用登录和角色权限控制。</p>
+                <p className="mt-1 text-[11px] text-slate-500">初始密码请通过安全渠道单独交给员工。</p>
               </div>
               <div className="flex justify-end gap-2 pt-1">
                 <button
@@ -1834,7 +2085,7 @@ function ScheduleApp({ initialData, onReload }) {
                   <span>🇭🇰 香港公众假期与工时标准配置</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  系统自动根据此日历扣减每周 8h/天的标准工时上限
+                  系统按季节标准工时自动计算周上限（11月至4月 12h/工作日，其余月份 8h/工作日）
                 </p>
               </div>
               <button
@@ -1909,7 +2160,7 @@ function ScheduleApp({ initialData, onReload }) {
                               : 'bg-amber-200/80 text-amber-900'
                           }`}
                         >
-                          当日标准工时: {h.standard_hours}h (扣减 {8 - h.standard_hours}h)
+                          当日标准工时: {h.standard_hours}h (扣减 {((Number(h.date.slice(5, 7)) >= 11 || Number(h.date.slice(5, 7)) <= 4) ? 12 : 8) - h.standard_hours}h)
                         </span>
                       </div>
                     </div>

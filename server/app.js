@@ -2,6 +2,16 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import {
+  clearedSessionCookie,
+  createSessionToken,
+  getCookie,
+  hashPassword,
+  hashSessionToken,
+  isValidPassword,
+  sessionCookie,
+  verifyPassword,
+} from './auth.js';
+import {
   addDays,
   getBootstrap,
   getWeekCapacity,
@@ -33,7 +43,31 @@ function getWeekLabel(dateString) {
   return `W${isoWeekNumber(dateString)} (${startMonth}/${startDay} - ${endMonth}/${endDay})`;
 }
 
-export function createApp(db, { serveClient = false } = {}) {
+export function createApp(db, {
+  serveClient = false,
+  adminEmail = process.env.ADMIN_EMAIL,
+  adminPassword = process.env.ADMIN_PASSWORD,
+} = {}) {
+  if (!adminEmail || !isValidPassword(adminPassword)) {
+    throw new Error('必须通过 ADMIN_EMAIL 和至少 12 位的 ADMIN_PASSWORD 配置初始管理员账号');
+  }
+  const normalizedAdminEmail = String(adminEmail).trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedAdminEmail)) {
+    throw new Error('ADMIN_EMAIL 格式无效');
+  }
+  const existingAdmin = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedAdminEmail);
+  const adminId = existingAdmin?.id ?? randomUUID();
+  db.prepare(`
+    INSERT INTO users (id, name, email, job_title, role, avatar, color, password_hash)
+    VALUES (?, 'Administrator', ?, 'Administrator', 'admin', 'AD', 'bg-indigo-600', ?)
+    ON CONFLICT(id) DO UPDATE SET
+      email = excluded.email,
+      job_title = excluded.job_title,
+      role = 'admin',
+      password_hash = excluded.password_hash,
+      is_active = 1
+  `).run(adminId, normalizedAdminEmail, hashPassword(adminPassword));
+
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
@@ -44,14 +78,72 @@ export function createApp(db, { serveClient = false } = {}) {
     res.json({ status: 'ok', database: 'sqlite' });
   });
 
+  const sessionMaxAge = 60 * 60 * 24 * 7;
+  const secureCookie = process.env.NODE_ENV === 'production';
+  api.post('/auth/login', (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!isValidPassword(password)) {
+      throw new HttpError(401, 'INVALID_CREDENTIALS', '邮箱或密码错误');
+    }
+    const user = db.prepare(`
+      SELECT id, password_hash FROM users WHERE email = ? AND is_active = 1
+    `).get(email);
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      throw new HttpError(401, 'INVALID_CREDENTIALS', '邮箱或密码错误');
+    }
+
+    const token = createSessionToken();
+    const expiresAt = new Date(Date.now() + sessionMaxAge * 1000).toISOString();
+    db.prepare(`
+      INSERT INTO auth_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)
+    `).run(hashSessionToken(token), user.id, expiresAt);
+    res.setHeader('Set-Cookie', sessionCookie(token, sessionMaxAge, secureCookie));
+    res.json({ success: true });
+  });
+
+  api.post('/auth/logout', (req, res) => {
+    const token = getCookie(req.headers.cookie, 'planner_session');
+    if (token) {
+      db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(hashSessionToken(token));
+    }
+    res.setHeader('Set-Cookie', clearedSessionCookie(secureCookie));
+    res.json({ success: true });
+  });
+
+  api.use((req, _res, next) => {
+    const token = getCookie(req.headers.cookie, 'planner_session');
+    if (!token) throw new HttpError(401, 'AUTHENTICATION_REQUIRED', '请先登录');
+    const session = db.prepare(`
+      SELECT u.id, u.name, u.email, u.job_title AS role, u.role AS accessRole, u.avatar, u.color
+      FROM auth_sessions s
+      JOIN users u ON u.id = s.user_id AND u.is_active = 1
+      WHERE s.token_hash = ? AND s.expires_at > ?
+    `).get(hashSessionToken(token), new Date().toISOString());
+    if (!session) throw new HttpError(401, 'AUTHENTICATION_REQUIRED', '登录已过期，请重新登录');
+    req.user = session;
+    next();
+  });
+
+  const requireAdmin = (req) => {
+    if (req.user.accessRole !== 'admin') {
+      throw new HttpError(403, 'ADMIN_REQUIRED', '只有管理员可以执行此操作');
+    }
+  };
+
   api.get('/bootstrap', (_req, res) => {
     const migrated = db.prepare(`
       SELECT 1 FROM app_meta WHERE key = 'legacy_import_completed'
     `).get();
-    res.json({ ...getBootstrap(db), legacy_import_pending: !migrated });
+    res.json({
+      ...getBootstrap(db),
+      currentUser: _req.user,
+      legacy_import_pending: !migrated,
+    });
   });
 
   api.post('/legacy-import', (req, res) => {
+    requireAdmin(req);
     const state = req.body?.state ?? null;
     if (
       state !== null &&
@@ -175,9 +267,11 @@ export function createApp(db, { serveClient = false } = {}) {
   });
 
   api.post('/users', (req, res) => {
+    requireAdmin(req);
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const jobTitle = typeof req.body?.job_title === 'string' ? req.body.job_title.trim() : '';
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = req.body?.password;
     const role = req.body?.role ?? 'member';
     if (!name || name.length > 100 || !jobTitle || jobTitle.length > 100) {
       throw new HttpError(400, 'INVALID_USER', '员工姓名和职位必填且不能超过 100 个字符');
@@ -187,6 +281,9 @@ export function createApp(db, { serveClient = false } = {}) {
     }
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new HttpError(400, 'INVALID_EMAIL', '邮箱格式无效');
+    }
+    if (!email || !isValidPassword(password)) {
+      throw new HttpError(400, 'INVALID_CREDENTIALS', '邮箱必填，初始密码须为 12 到 128 个字符');
     }
 
     const user = db.transaction(() => {
@@ -201,19 +298,40 @@ export function createApp(db, { serveClient = false } = {}) {
         id: randomUUID(),
         name,
         email: email || null,
+        passwordHash: hashPassword(password),
         jobTitle,
         role,
         avatar: initials,
         color: palette[colorIndex],
       };
       db.prepare(`
-        INSERT INTO users (id, name, email, job_title, role, avatar, color)
-        VALUES (@id, @name, @email, @jobTitle, @role, @avatar, @color)
+        INSERT INTO users (id, name, email, job_title, role, avatar, color, password_hash)
+        VALUES (@id, @name, @email, @jobTitle, @role, @avatar, @color, @passwordHash)
       `).run(newUser);
-      return newUser;
+      const { passwordHash: _passwordHash, ...safeUser } = newUser;
+      return safeUser;
     }).immediate();
 
     res.status(201).json({ success: true, data: user });
+  });
+
+  api.put('/users/:id/credentials', (req, res) => {
+    requireAdmin(req);
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = req.body?.password;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !isValidPassword(password)) {
+      throw new HttpError(400, 'INVALID_CREDENTIALS', '邮箱格式无效，密码须为 12 到 128 个字符');
+    }
+    const user = db.prepare('SELECT id FROM users WHERE id = ? AND is_active = 1').get(req.params.id);
+    if (!user) throw new HttpError(404, 'USER_NOT_FOUND', '员工不存在或已停用');
+    const duplicate = db.prepare('SELECT id FROM users WHERE email = ? AND id <> ?').get(email, user.id);
+    if (duplicate) throw new HttpError(409, 'EMAIL_EXISTS', '该邮箱已被其他账号使用');
+    db.transaction(() => {
+      db.prepare('UPDATE users SET email = ?, password_hash = ? WHERE id = ?')
+        .run(email, hashPassword(password), user.id);
+      db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(user.id);
+    }).immediate();
+    res.json({ success: true });
   });
 
   api.get('/holidays', (req, res) => {
@@ -285,6 +403,9 @@ export function createApp(db, { serveClient = false } = {}) {
 
   api.put('/allocations', (req, res) => {
     const { user_id: userId, project_id: projectId, week_start_date: weekStartDate, planned_hours: hours } = req.body ?? {};
+    if (userId !== req.user.id) {
+      throw new HttpError(403, 'ALLOCATION_OWNER_REQUIRED', '只能修改本人名下的项目工时');
+    }
     if (
       typeof userId !== 'string' ||
       typeof projectId !== 'string' ||
@@ -373,10 +494,14 @@ export function createApp(db, { serveClient = false } = {}) {
   api.post('/projects', (req, res) => {
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const requestedCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
-    const targetUserId = typeof req.body?.target_user_id === 'string' ? req.body.target_user_id : null;
+    const requestedTargetUserId = typeof req.body?.target_user_id === 'string' ? req.body.target_user_id : req.user.id;
     if (!name || name.length > 200) {
       throw new HttpError(400, 'INVALID_PROJECT_NAME', '项目名称必填且不能超过 200 个字符');
     }
+    if (requestedTargetUserId !== req.user.id) {
+      throw new HttpError(403, 'ALLOCATION_OWNER_REQUIRED', '只能为本人创建项目排期');
+    }
+    const targetUserId = req.user.id;
 
     const project = db.transaction(() => {
       if (targetUserId && !db.prepare('SELECT id FROM users WHERE id = ? AND is_active = 1').get(targetUserId)) {
@@ -418,6 +543,9 @@ export function createApp(db, { serveClient = false } = {}) {
 
   api.post('/assignments', (req, res) => {
     const { user_id: userId, project_id: projectId } = req.body ?? {};
+    if (userId !== req.user.id && req.user.accessRole !== 'admin') {
+      throw new HttpError(403, 'ALLOCATION_OWNER_REQUIRED', '只能为本人关联项目');
+    }
     if (typeof userId !== 'string' || typeof projectId !== 'string') {
       throw new HttpError(400, 'INVALID_ASSIGNMENT', '员工和项目必填');
     }
@@ -443,6 +571,7 @@ export function createApp(db, { serveClient = false } = {}) {
   });
 
   api.put('/holidays/:date', (req, res) => {
+    requireAdmin(req);
     const date = req.params.date;
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const standardHours = req.body?.standard_hours;
@@ -482,6 +611,7 @@ export function createApp(db, { serveClient = false } = {}) {
   });
 
   api.post('/holidays', (req, res) => {
+    requireAdmin(req);
     const { date, name, standard_hours: standardHours, icon = '📌' } = req.body ?? {};
     if (
       !isValidISODate(date) ||
@@ -503,6 +633,7 @@ export function createApp(db, { serveClient = false } = {}) {
   });
 
   api.delete('/holidays/:date', (req, res) => {
+    requireAdmin(req);
     const date = req.params.date;
     if (!isValidISODate(date)) {
       throw new HttpError(400, 'INVALID_HOLIDAY_DATE', '假期日期格式无效');

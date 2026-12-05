@@ -102,14 +102,23 @@ function isMonday(value: unknown): value is string {
 }
 
 function getWeekCapacity(state: BrowserState, weekStartDate: string) {
-  let maxHours = 40;
+  let maxHours = 0;
+  const monday = new Date(`${weekStartDate}T00:00:00.000Z`);
+  for (let day = 0; day < 5; day += 1) {
+    const date = new Date(monday);
+    date.setUTCDate(date.getUTCDate() + day);
+    const month = date.getUTCMonth() + 1;
+    maxHours += month >= 11 || month <= 4 ? 12 : 8;
+  }
   state.holidays.forEach((holiday) => {
     if (!holiday.enabled || holiday.date < weekStartDate) return;
     const holidayDate = new Date(`${holiday.date}T00:00:00.000Z`);
     const monday = new Date(`${weekStartDate}T00:00:00.000Z`);
     const daysFromMonday = Math.round((holidayDate.getTime() - monday.getTime()) / 86400000);
     if (daysFromMonday >= 0 && daysFromMonday < 5) {
-      maxHours += Number(holiday.standard_hours) - 8;
+      const month = holidayDate.getUTCMonth() + 1;
+      const standardDayHours = month >= 11 || month <= 4 ? 12 : 8;
+      maxHours += Number(holiday.standard_hours) - standardDayHours;
     }
   });
   return maxHours;

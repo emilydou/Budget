@@ -13,6 +13,7 @@ const schema = `
     avatar TEXT NOT NULL,
     color TEXT NOT NULL,
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    password_hash TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -75,6 +76,12 @@ const schema = `
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS auth_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL
+  );
 `;
 
 export function isValidISODate(value) {
@@ -105,6 +112,9 @@ export function openDatabase(databasePath = process.env.DATABASE_PATH ?? resolve
   const userColumns = db.prepare('PRAGMA table_info(users)').all();
   if (!userColumns.some((column) => column.name === 'email')) {
     db.exec('ALTER TABLE users ADD COLUMN email TEXT');
+  }
+  if (!userColumns.some((column) => column.name === 'password_hash')) {
+    db.exec('ALTER TABLE users ADD COLUMN password_hash TEXT');
   }
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email
@@ -256,7 +266,8 @@ export function getWeekCapacity(db, weekStartDate) {
         icon: holiday.icon,
       });
     } else {
-      maxHours += 8;
+      const month = Number(date.slice(5, 7));
+      maxHours += month >= 11 || month <= 4 ? 12 : 8;
     }
   }
 
