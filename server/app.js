@@ -267,12 +267,11 @@ export function createApp(db, {
   });
 
   api.post('/users', (req, res) => {
-    requireAdmin(req);
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const jobTitle = typeof req.body?.job_title === 'string' ? req.body.job_title.trim() : '';
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = req.body?.password;
-    const role = req.body?.role ?? 'member';
+    const role = req.user.accessRole === 'admin' ? (req.body?.role ?? 'member') : 'member';
     if (!name || name.length > 100 || !jobTitle || jobTitle.length > 100) {
       throw new HttpError(400, 'INVALID_USER', '员工姓名和职位必填且不能超过 100 个字符');
     }
@@ -543,9 +542,6 @@ export function createApp(db, {
 
   api.post('/assignments', (req, res) => {
     const { user_id: userId, project_id: projectId } = req.body ?? {};
-    if (userId !== req.user.id && req.user.accessRole !== 'admin') {
-      throw new HttpError(403, 'ALLOCATION_OWNER_REQUIRED', '只能为本人关联项目');
-    }
     if (typeof userId !== 'string' || typeof projectId !== 'string') {
       throw new HttpError(400, 'INVALID_ASSIGNMENT', '员工和项目必填');
     }

@@ -203,18 +203,19 @@ test('rejects invalid hour increments and non-Monday week starts', async (t) => 
 
 test('persists new projects, assignments, and holiday capacity changes', async (t) => {
   const { baseUrl, databasePath } = await createHarness(t);
-  const user = await request(baseUrl, '/api/users', {
+  const user = await requestAs(baseUrl, 'u1@example.test', '/api/users', {
     method: 'POST',
     body: JSON.stringify({
       name: 'Local Tester',
       email: 'tester@example.com',
       password: 'StrongMemberPassword123!',
       job_title: 'QA Engineer',
-      role: 'member',
+      role: 'admin',
     }),
   });
   assert.equal(user.status, 201);
   assert.equal(Object.hasOwn(user.body.data, 'passwordHash'), false);
+  assert.equal(user.body.data.role, 'member');
 
   const project = await requestAs(baseUrl, 'u1@example.test', '/api/projects', {
     method: 'POST',
@@ -231,7 +232,7 @@ test('persists new projects, assignments, and holiday capacity changes', async (
   );
   assert.deepEqual(newProjectRow.allocations, {});
 
-  const assignment = await request(baseUrl, '/api/assignments', {
+  const assignment = await requestAs(baseUrl, 'u1@example.test', '/api/assignments', {
     method: 'POST',
     body: JSON.stringify({ user_id: 'u2', project_id: 'p1' }),
   });

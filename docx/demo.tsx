@@ -1238,39 +1238,37 @@ function ScheduleApp({ initialData, onReload, onLogout }) {
             </button>
 
             {isAdmin && (
-              <>
-                <button
-                  onClick={() => {
-                    setAccountDrafts(Object.fromEntries(users.map((user) => [
-                      user.id,
-                      { email: user.email ?? '', password: '' },
-                    ])));
-                    setIsAccountManagerOpen(true);
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium shadow-2xs"
-                >
-                  <Users className="w-3.5 h-3.5 text-indigo-600" />
-                  <span className="hidden md:inline">账号管理</span>
-                </button>
-                <button
-                  onClick={() => setIsAddUserOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium shadow-2xs"
-                >
-                  <Users className="w-3.5 h-3.5 text-indigo-600" />
-                  <span className="hidden md:inline">添加员工</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setAssignUserId(currentUser.id);
-                    setIsAssignMemberOpen(true);
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium shadow-2xs"
-                >
-                  <UserPlus className="w-3.5 h-3.5 text-slate-600" />
-                  <span className="hidden md:inline">关联已有项目</span>
-                </button>
-              </>
+              <button
+                onClick={() => {
+                  setAccountDrafts(Object.fromEntries(users.map((user) => [
+                    user.id,
+                    { email: user.email ?? '', password: '' },
+                  ])));
+                  setIsAccountManagerOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium shadow-2xs"
+              >
+                <Users className="w-3.5 h-3.5 text-indigo-600" />
+                <span className="hidden md:inline">账号管理</span>
+              </button>
             )}
+            <button
+              onClick={() => setIsAddUserOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium shadow-2xs"
+            >
+              <Users className="w-3.5 h-3.5 text-indigo-600" />
+              <span className="hidden md:inline">添加员工</span>
+            </button>
+            <button
+              onClick={() => {
+                setAssignUserId(currentUser?.id ?? selectedUserId ?? users[0]?.id ?? '');
+                setIsAssignMemberOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium shadow-2xs"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-slate-600" />
+              <span className="hidden md:inline">关联已有项目</span>
+            </button>
 
             <button
               onClick={() => {
@@ -1970,19 +1968,21 @@ function ScheduleApp({ initialData, onReload, onLogout }) {
                   placeholder="至少 12 个字符"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">记录角色</label>
-                <select
-                  value={newUserAccessRole}
-                  onChange={(event) => setNewUserAccessRole(event.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="member">普通员工</option>
-                  <option value="manager">项目经理</option>
-                  <option value="admin">管理员</option>
-                </select>
-                <p className="mt-1 text-[11px] text-slate-500">初始密码请通过安全渠道单独交给员工。</p>
-              </div>
+              {isAdmin && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">记录角色</label>
+                  <select
+                    value={newUserAccessRole}
+                    onChange={(event) => setNewUserAccessRole(event.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="member">普通员工</option>
+                    <option value="manager">项目经理</option>
+                    <option value="admin">管理员</option>
+                  </select>
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500">初始密码请通过安全渠道单独交给员工。</p>
               <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
